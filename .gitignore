@@ -1,0 +1,10 @@
+/chroma_db/*
+/.venv/
+.env
+observability.db
+uv.lock
+/rag_observability.egg-info/
+/app/__pycache__/
+/app/observability/__pycache__/
+/app/rag/__pycache__/
+*DS_store
