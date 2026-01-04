@@ -6,6 +6,7 @@ from . import db
 
 class RequestLogEntry(BaseModel):
     request_id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    trace_id: Optional[str] = None
     question: str
     answer: Optional[str] = None
     latency_ms_total: int = 0
@@ -31,4 +32,5 @@ def log_request(log_entry: RequestLogEntry):
         prompt_tokens=log_entry.prompt_tokens,
         answer_tokens=log_entry.answer_tokens,
         error=log_entry.error,
+        trace_id=log_entry.trace_id,
     )

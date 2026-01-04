@@ -40,6 +40,7 @@ def init_db():
     _add_column_if_not_exists(cursor, "requests_log", "retrieved_distances", "TEXT")
     _add_column_if_not_exists(cursor, "requests_log", "prompt_tokens", "INTEGER")
     _add_column_if_not_exists(cursor, "requests_log", "answer_tokens", "INTEGER")
+    _add_column_if_not_exists(cursor, "requests_log", "trace_id", "TEXT")
 
     # Crea la tabella di feedback
     cursor.execute("""
@@ -66,7 +67,8 @@ def insert_log(
     retrieved_distances: Optional[List[float]],
     prompt_tokens: Optional[int],
     answer_tokens: Optional[int],
-    error: Optional[str]
+    error: Optional[str],
+    trace_id: Optional[str]
 ):
     """Inserisce un record di log nel database."""
     conn = sqlite3.connect(DB_PATH)
@@ -76,8 +78,8 @@ def insert_log(
         INSERT INTO requests_log (
             request_id, question, answer, latency_ms_total, 
             latency_ms_retrieval, latency_ms_llm, retrieved_sources, 
-            retrieved_distances, prompt_tokens, answer_tokens, error
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            retrieved_distances, prompt_tokens, answer_tokens, error, trace_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             request_id,
@@ -91,6 +93,7 @@ def insert_log(
             prompt_tokens,
             answer_tokens,
             error,
+            trace_id,
         ),
     )
     conn.commit()

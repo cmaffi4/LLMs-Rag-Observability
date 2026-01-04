@@ -5,24 +5,30 @@ from typing import Optional
 
 from app.rag.query import rag_query
 from app.observability.db import init_db, insert_feedback
+from app.observability.tracing import setup_tracer
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Codice da eseguire all'avvio dell'applicazione
+    # Code to be executed at application startup
     init_db()
+    setup_tracer()  # Set up the OpenTelemetry tracer
+    HTTPXClientInstrumentor().instrument()
     yield
-    # Codice da eseguire allo spegnimento (non necessario in questo caso)
+    # Code to be executed at shutdown (not necessary in this case)
 
 class QueryRequest(BaseModel):
     question: str
 
 class RatingRequest(BaseModel):
     request_id: str
-    rating: int = Field(..., ge=1, le=5) # Assicura che il rating sia tra 1 e 5
+    rating: int = Field(..., ge=1, le=5) # Ensures the rating is between 1 and 5
     comment: Optional[str] = None
 
 
 app = FastAPI(title="RAG Observability - v1 demo", lifespan=lifespan)
+FastAPIInstrumentor.instrument_app(app)
 
 
 @app.get("/")
@@ -43,7 +49,7 @@ async def rate_endpoint(payload: RatingRequest):
             rating=payload.rating,
             comment=payload.comment
         )
-        return {"status": "ok", "message": "Feedback registrato con successo."}
+        return {"status": "ok", "message": "Feedback successfully recorded."}
     except Exception as e:
-        # In un'app reale, qui loggheremmo l'errore
-        raise HTTPException(status_code=500, detail=f"Errore interno: {e}")
+        # In a real app, we would log the error here
+        raise HTTPException(status_code=500, detail=f"Internal error: {e}")
