@@ -5,57 +5,60 @@ from typing import List
 import chromadb
 import httpx
 from loguru import logger
+from opentelemetry import trace
 
 from app.observability.logger import RequestLogEntry, log_request
 from app.rag.tokenizer import count_tokens
+from app.config import settings
 
-CHROMA_PATH = "chroma_db"
-
-# Modelli Ollama che hai già
-OLLAMA_EMBED_URL = "http://localhost:11434/api/embed"
-EMBED_MODEL = "nomic-embed-text"
-
-OLLAMA_GEN_URL = "http://localhost:11434/api/generate"
-GEN_MODEL = "llama3.1"  # useremo questo come LLM principale
-
+# Get a tracer for this module
+tracer = trace.get_tracer(__name__)
 
 def embed_query(text: str) -> List[float]:
-    """Calcola l'embedding di una singola query con Ollama."""
+    """Calculates the embedding of a single query with Ollama."""
     with httpx.Client() as client:
         resp = client.post(
-            OLLAMA_EMBED_URL,
-            json={"model": EMBED_MODEL, "input": text},
+            settings.ollama_embed_url,
+            json={"model": settings.embed_model, "input": text},
             timeout=60,
         )
         resp.raise_for_status()
         data = resp.json()
         embeddings = data.get("embeddings")
         if not embeddings:
-            raise RuntimeError("Nessun embedding ritornato da Ollama")
+            raise RuntimeError("No embeddings returned from Ollama")
         return embeddings[0]
 
 
 async def rag_query(question: str):
-    """Esegue una query RAG sui report FED, misurando performance e loggando i dettagli."""
+    """Executes a RAG query on the FED reports, measuring performance and logging the details."""
     t_start = time.perf_counter()
     log_entry = RequestLogEntry(question=question)
     
+    # Get the trace_id from the current span
+    current_span = trace.get_current_span()
+    if current_span.get_span_context().is_valid:
+        trace_id = current_span.get_span_context().trace_id
+        log_entry.trace_id = format(trace_id, '032x')
+
     try:
         logger.info(f"RAG query: {question!r} (request_id: {log_entry.request_id})")
 
-        # 1) Misura la latenza di retrieval (embedding + ricerca)
-        t_retrieval_start = time.perf_counter()
-        q_emb = embed_query(question)
-        client = chromadb.PersistentClient(path=CHROMA_PATH)
-        collection = client.get_collection("fed_reports")
-        results = collection.query(
-            query_embeddings=[q_emb],
-            n_results=4,
-            include=["documents", "metadatas", "distances"],
-        )
-        t_retrieval_end = time.perf_counter()
-        log_entry.latency_ms_retrieval = round((t_retrieval_end - t_retrieval_start) * 1000)
-        
+        # 1) Measure the retrieval latency (embedding + search)
+        with tracer.start_as_current_span("DB Vector Search") as span:
+            t_retrieval_start = time.perf_counter()
+            q_emb = embed_query(question)
+            client = chromadb.PersistentClient(path=settings.chroma_path)
+            collection = client.get_collection("fed_reports")
+            results = collection.query(
+                query_embeddings=[q_emb],
+                n_results=4,
+                include=["documents", "metadatas", "distances"],
+            )
+            t_retrieval_end = time.perf_counter()
+            log_entry.latency_ms_retrieval = round((t_retrieval_end - t_retrieval_start) * 1000)
+            span.set_attribute("latency_ms", log_entry.latency_ms_retrieval)
+
         retrieved_docs = results["documents"][0]
         log_entry.retrieved_sources = results["metadatas"][0]
         log_entry.retrieved_distances = results["distances"][0]
@@ -68,35 +71,40 @@ async def rag_query(question: str):
         context = "\n\n---\n\n".join(context_chunks)
 
         prompt = f"""
-Sei un assistente che risponde sulla base dei seguenti estratti di report di performance annuali della Federal Reserve (FED).
+You are an assistant who answers based on the following excerpts from the Federal Reserve's (FED) annual performance reports.
 
-Contesto:
+Context:
 {context}
 
-Domanda: {question}
+Question: {question}
 
-Istruzioni:
-- Rispondi in modo chiaro e conciso.
-- Se possibile, indica a quale report/anno ti riferisci (anche solo menzionandolo nel testo).
-- Se il contesto non contiene informazioni sufficienti per rispondere in modo affidabile, dillo esplicitamente.
-Risposta:
+Instructions:
+- Answer clearly and concisely.
+- If possible, indicate which report/year you are referring to (even just by mentioning it in the text).
+- If the context does not contain enough information to answer reliably, state it explicitly.
+Answer:
 """
 
-        # 2) Misura la latenza della chiamata LLM e stima i token
-        log_entry.prompt_tokens = count_tokens(prompt)
-        t_llm_start = time.perf_counter()
-        async with httpx.AsyncClient() as client_http:
-            resp = await client_http.post(
-                OLLAMA_GEN_URL,
-                json={"model": GEN_MODEL, "prompt": prompt, "stream": False},
-                timeout=300,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            log_entry.answer = data.get("response", "").strip()
-        t_llm_end = time.perf_counter()
-        log_entry.latency_ms_llm = round((t_llm_end - t_llm_start) * 1000)
-        log_entry.answer_tokens = count_tokens(log_entry.answer)
+        # 2) Measure the LLM call latency and estimate the tokens
+        with tracer.start_as_current_span("LLM Generation") as span:
+            log_entry.prompt_tokens = count_tokens(prompt)
+            t_llm_start = time.perf_counter()
+            async with httpx.AsyncClient() as client_http:
+                resp = await client_http.post(
+                    settings.ollama_gen_url,
+                    json={"model": settings.gen_model, "prompt": prompt, "stream": False},
+                    timeout=300,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                log_entry.answer = data.get("response", "").strip()
+            t_llm_end = time.perf_counter()
+            log_entry.latency_ms_llm = round((t_llm_end - t_llm_start) * 1000)
+            log_entry.answer_tokens = count_tokens(log_entry.answer)
+            span.set_attribute("latency_ms", log_entry.latency_ms_llm)
+            span.set_attribute("prompt_tokens", log_entry.prompt_tokens)
+            span.set_attribute("answer_tokens", log_entry.answer_tokens)
+
 
         return {
             "request_id": str(log_entry.request_id),
@@ -105,13 +113,13 @@ Risposta:
         }
 
     except Exception as e:
-        logger.error(f"Errore durante la RAG query {log_entry.request_id}: {e}")
+        logger.error(f"Error during RAG query {log_entry.request_id}: {e}")
         log_entry.error = str(e)
-        # Rilancia l'eccezione per farla gestire a FastAPI (che la trasformerà in una 500)
+        # Re-raise the exception to be handled by FastAPI (which will turn it into a 500)
         raise
 
     finally:
         t_end = time.perf_counter()
         log_entry.latency_ms_total = round((t_end - t_start) * 1000)
         log_request(log_entry)
-        logger.info(f"Completata RAG query {log_entry.request_id} in {log_entry.latency_ms_total}ms")
+        logger.info(f"Completed RAG query {log_entry.request_id} in {log_entry.latency_ms_total}ms")
