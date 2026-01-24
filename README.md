@@ -1,5 +1,12 @@
 # RAG Observability
 
+[![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.100%2B-009688.svg)](https://fastapi.tiangolo.com/)
+[![Streamlit](https://img.shields.io/badge/Streamlit-1.30%2B-FF4B4B.svg)](https://streamlit.io/)
+[![ChromaDB](https://img.shields.io/badge/ChromaDB-Vector%20Database-orange.svg)](https://www.trychroma.com/)
+[![OpenTelemetry](https://img.shields.io/badge/OpenTelemetry-Observability-blueviolet.svg)](https://opentelemetry.io/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
 This project is a local-first Retrieval-Augmented Generation (RAG) application that uses Federal Reserve reports as a knowledge base. It includes a FastAPI backend, a user-facing Streamlit application for interacting with the RAG system, and a developer-facing Streamlit dashboard for observing the performance and behavior of the RAG system.
 
 ## What is this?
@@ -19,10 +26,22 @@ This project is composed of three distinct services that work together:
     *   Receive the generated answers.
     *   Provide feedback on the quality of each answer through a rating (1-5 stars) and an optional text comment.
 
+    <p align="center">
+      <img src="docs/images/frontend_chatbot.png" alt="Frontend Chatbot Interface" width="700"/>
+      <br/>
+      <em>The chatbot interface showing question input, generated answers with retrieved sources, and the rating system.</em>
+    </p>
+
 3.  **Developer Dashboard (Streamlit)**: This is the control panel for developers and system operators. It provides a comprehensive view of the system's performance and behavior, allowing you to:
     *   Monitor key metrics like latency, request volume, and success rate.
     *   Inspect a detailed log of the latest requests, including the questions, answers, and retrieved document chunks.
     *   Analyze user feedback to identify areas for improvement.
+
+    <p align="center">
+      <img src="docs/images/monitoring_dashboard.png" alt="Monitoring Dashboard" width="700"/>
+      <br/>
+      <em>The developer dashboard displaying key metrics, performance analytics, and detailed request logs with trace IDs for debugging.</em>
+    </p>
 
 ## Core Observability Feature: Correlating Feedback and Traces
 
